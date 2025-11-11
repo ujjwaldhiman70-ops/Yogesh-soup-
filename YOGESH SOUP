@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Yogesh Kumar - Street Food</title>
+  <style>
+    body{font-family:Arial, sans-serif;margin:0;background:#fff}
+    .container{max-width:900px;margin:18px auto;padding:18px}
+    header{display:flex;align-items:center;gap:16px}
+    header img{width:110px;height:80px;object-fit:cover;border-radius:8px}
+    h1{margin:0;font-size:22px}
+    .phone{color:#007bff;text-decoration:none;font-weight:600}
+    .card{border:1px solid #eee;padding:12px;border-radius:8px;margin-top:12px}
+    .reviews-list{margin-top:10px}
+    .review{border-top:1px dashed #ddd;padding:8px 0}
+    .map-wrap{height:300px;border-radius:8px;overflow:hidden;margin-top:12px}
+    label{display:block;margin-top:8px;font-size:14px}
+    input,textarea,button{width:100%;padding:8px;margin-top:6px;border-radius:6px;border:1px solid #ccc}
+    .row{display:flex;gap:12px}
+    @media(max-width:600px){.row{flex-direction:column}}
+    .small{width:120px}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <img src="data:image/jpeg;base64,PLACEHOLDER" id="vendor-img" alt="Yogesh Kumar">
+      <div>
+        <h1 id="vendor-name">Yogesh Kumar - Special Soup</h1>
+        <div>Phone: <a id="phone-link" class="phone" href="tel:+YOGESH_PHONE_NUMBER">+YOGESH_PHONE_NUMBER</a></div>
+        <div style="margin-top:6px;font-size:14px;color:#555">Tasty & Healthey (local favorite)</div>
+      </div>
+    </header>
+
+    <div class="card">
+      <strong>About</strong>
+      <p id="about">Yogesh Kumar ka stall — garam soup, tasty snacks. Aap yahan review de sakte ho aur location check kar sakte ho.</p>
+    </div>
+
+    <div class="card" id="map-card">
+      <strong>Location</strong>
+      <!-- Option A: Static Google map embed (replace LATITUDE and LONGITUDE) -->
+      <div class="map-wrap" id="map-container">
+        <iframe id="gmap-frame" width="100%" height="100%" style="border:0"
+          loading="lazy"
+          referrerpolicy="no-referrer-when-downgrade"
+          src="https://www.google.com/maps?q=LATITUDE,LONGITUDE&hl=hi&z=16&output=embed"></iframe>
+      </div>
+
+      <div style="margin-top:8px;font-size:13px;color:#555">
+        Agar vendor apne phone se location share kare, to yeh map real-time update hoga.
+        <div style="margin-top:8px">
+          <button id="startLive" style="width:auto;padding:8px 12px">Live location share karne ka option (vendor)</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <strong>Customers Reviews</strong>
+      <div style="margin-top:8px">
+        <label>Naam</label>
+        <input id="r_name" placeholder="Aapka naam (optional)"/>
+        <label>Rating (1-5)</label>
+        <input id="r_rating" type="number" min="1" max="5" value="5"/>
+        <label>Review</label>
+        <textarea id="r_text" rows="3" placeholder="Yahan apna review likhiye"></textarea>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <button id="submitReview">Review bheje</button>
+          <button id="clearLocal" style="background:#eee">Clear local cache</button>
+        </div>
+      </div>
+
+      <div class="reviews-list" id="reviewsList"></div>
+    </div>
+  </div>
+
+  <!-- Firebase SDK (modular) -->
+  <script type="module">
+    // ---------- CONFIGURE: replace this with your actual Firebase config ----------
+    const firebaseConfig = {
+      // YOUR_FIREBASE_CONFIG_HERE
+      // e.g.
+      // apiKey: "AIza....",
+      // authDomain: "project-id.firebaseapp.com",
+      // projectId: "project-id",
+      // storageBucket: "project-id.appspot.com",
+      // messagingSenderId: "123456789",
+      // appId: "1:...:web:..."
+    };
+    // ---------------------------------------------------------------------------
+
+    // If firebaseConfig not set, we'll fallback to localStorage for reviews & static map
+    const useFirebase = !!firebaseConfig.apiKey;
+
+    // Basic helper to show phone number
+    document.getElementById('phone-link').href = 'tel:+YOGESH_PHONE_NUMBER';
+    document.getElementById('phone-link').textContent = '+YOGESH_PHONE_NUMBER';
+
+    // Simple image fallback: replace placeholder with the image you provided (or leave)
+    // document.getElementById('vendor-img').src = 'your-image.jpg';
+
+    // --------- Firebase init & functions ----------
+    let db = null, app = null;
+    if (useFirebase) {
+      import('https://www.gstatic.com/firebasejs/9.23.0/firebase-app.js').then(({initializeApp})=>{
+        app = initializeApp(firebaseConfig);
+        return import('https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js');
+      }).then((firestore)=>{
+        const {getFirestore, collection, addDoc, getDocs, query, orderBy, onSnapshot, doc, setDoc} = firestore;
+        db = getFirestore(app);
+        const reviewsCol = collection(db, 'reviews');
+        const reviewsQuery = query(reviewsCol, orderBy('ts','desc'));
+        // real-time listener for reviews
+        onSnapshot(reviewsQuery, snap=>{
+          const reviews = [];
+          snap.forEach(d=>reviews.push({...d.data(), id:d.id}));
+          renderReviews(reviews);
+        });
+
+        // Listen for location updates (if vendor uses live sharing)
+        const locDoc = doc(db, 'meta', 'currentLocation');
+        // realtime update
+        onSnapshot(locDoc, snap=>{
+          if (snap.exists()){
+            const data = snap.data();
+            if (data.lat && data.lng){
+              updateMapTo(data.lat, data.lng);
+            }
+          }
+        });
+
+        // submit handler will use addDoc later (defined below)
+        window.firebaseWriteReview = async (r)=>{
+          await addDoc(reviewsCol, r);
+        };
+        window.firebaseSetLocation = async (lat,lng)=>{
+          await setDoc(locDoc, {lat,lng,ts: Date.now()});
+        };
+      }).catch(err=>{
+        console.warn('Firebase load failed', err);
+        initLocalOnly();
+      });
+    } else {
+      initLocalOnly();
+    }
+
+    function initLocalOnly(){
+      console.log('Using localStorage fallback for reviews & location.');
+      // show stored reviews
+      const stored = JSON.parse(localStorage.getItem('yogesh_reviews')||'[]');
+      renderReviews(stored);
+      window.firebaseWriteReview = async (r)=>{
+        const arr = JSON.parse(localStorage.getItem('yogesh_reviews')||'[]');
+        arr.unshift(r);
+        localStorage.setItem('yogesh_reviews', JSON.stringify(arr));
+        renderReviews(arr);
+      };
+      window.firebaseSetLocation = async (lat,lng)=>{
+        localStorage.setItem('yogesh_location', JSON.stringify({lat,lng,ts:Date.now()}));
+        updateMapTo(lat,lng);
+      };
+      // if local saved location exists, set map
+      const loc = JSON.parse(localStorage.getItem('yogesh_location')||'null');
+      if (loc) updateMapTo(loc.lat, loc.lng);
+    }
+
+    // --------- UI: review submit ----------
+    document.getElementById('submitReview').addEventListener('click', async ()=>{
+      const name = document.getElementById('r_name').value.trim() || 'Anonymous';
+      const rating = parseInt(document.getElementById('r_rating').value) || 5;
+      const text = document.getElementById('r_text').value.trim();
+      if (!text){ alert('Please write a short review.'); return; }
+      const review = {name, rating, text, ts: Date.now()};
+      try{
+        await window.firebaseWriteReview(review);
+        document.getElementById('r_text').value = '';
+        document.getElementById('r_name').value = '';
+        alert('Thanks! Review submitted.');
+      }catch(e){ console.error(e); alert('Error submitting review.'); }
+    });
+
+    document.getElementById('clearLocal').addEventListener('click', ()=>{
+      localStorage.removeItem('yogesh_reviews');
+      alert('Local cache cleared. (If using Firebase, server data remains.)');
+      renderReviews([]);
+    });
+
+    function renderReviews(reviews){
+      const container = document.getElementById('reviewsList');
+      if (!reviews || reviews.length===0){ container.innerHTML = '<div style="color:#666">Koi review abhi tak nahi.</div>'; return; }
+      container.innerHTML = '';
+      reviews.forEach(r=>{
+        const el = document.createElement('div');
+        el.className = 'review';
+        el.innerHTML = `<strong>${escapeHtml(r.name || 'Anonymous')}</strong> — <span>${escapeHtml(String(r.rating))}/5</span>
+          <div style="margin-top:6px">${escapeHtml(r.text)}</div>
+          <div style="font-size:12px;color:#888;margin-top:4px">${new Date(r.ts||Date.now()).toLocaleString()}</div>`;
+        container.appendChild(el);
+      });
+    }
+
+    function escapeHtml(s){ return String(s).replace(/[&<>"']/g, ch=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' })[ch]); }
+
+    // --------- Map updates ----------
+    function updateMapTo(lat,lng){
+      const iframe = document.getElementById('gmap-frame');
+      iframe.src = `https://www.google.com/maps?q=${lat},${lng}&z=16&output=embed`;
+    }
+
+    // Vendor live location button: vendor opens website on phone and clicks this
+    document.getElementById('startLive').addEventListener('click', async ()=>{
+      if (!confirm('Yeh button aapke current phone location ko share karega aur website par dikhayega. Proceed?')) return;
+      if (!('geolocation' in navigator)){ alert('Aapke browser me geolocation supported nahi hai.'); return; }
+      navigator.geolocation.getCurrentPosition(async pos=>{
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        try{
+          await window.firebaseSetLocation(lat,lng);
+          alert('Location shared successfully!');
+        }catch(e){
+          console.error(e);
+          alert('Location share me error. Check Firebase config.');
+        }
+      }, err=>{
+        console.error(err);
+        alert('Location access denied ya error hua.');
+      }, {enableHighAccuracy:true});
+    });
+
+    // On load, attempt to fetch reviews from server if firebase is ready (handled by snapshot)
+  </script>
+</body>
+</html>
